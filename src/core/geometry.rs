@@ -1,4 +1,4 @@
-//! Простые величины, общие для логики и отрисовки: прямоугольник, цвет, картинка.
+//! Простые величины, общие для логики и отрисовки: прямоугольник и цвет.
 
 /// Прямоугольник: левый верхний угол и размер.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -71,14 +71,6 @@ impl Color {
         let byte = |channel: f32| (channel.clamp(0.0, 1.0) * 255.0).round() as u8;
         (byte(self.r), byte(self.g), byte(self.b))
     }
-}
-
-/// Картинка в памяти: строки сверху вниз, по 4 байта на точку (B, G, R, A), альфа предумножена.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Pixels {
-    pub width: u32,
-    pub height: u32,
-    pub bgra: Vec<u8>,
 }
 
 #[cfg(test)]

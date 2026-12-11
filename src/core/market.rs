@@ -1,10 +1,11 @@
-//! Данные Binance в памяти: свечи обоих окон, OI на границах свечей, премия и фандинг.
-//! Обе истории живут и обновляются всё время — переключение окна мгновенное.
+//! Данные Binance в памяти: свечи всех трёх окон, OI на границах свечей, премия и фандинг.
+//! Все истории живут и обновляются всё время — переключение окна мгновенное.
 //!
 //! OI на границе: точка `openInterestHist` — это OI в её `timestamp`, поэтому конец свечи —
-//! точка начала следующей. Точку публикуют с опозданием (до ~75 с); до неё берётся наш замер
-//! `/fapi/v1/openInterest`, ближайший к границе и не дальше 10 с от неё, а пришедшая точка
-//! Binance его заменяет.
+//! точка начала следующей. Границы лежат на сетке 5 минут: на ней же границы 15m и 1h, а точки
+//! всех периодов на общей границе у Binance одинаковы (проверено 11.12.2026). Точку публикуют
+//! с опозданием (до ~75 с); до неё берётся наш замер `/fapi/v1/openInterest`, ближайший
+//! к границе и не дальше 10 с от неё, а пришедшая точка Binance его заменяет.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::ops::Bound;
@@ -18,11 +19,14 @@ const KEEP_CANDLES: usize = 48;
 pub const SAMPLE_REACH_MS: i64 = 10_000;
 /// Замеры живут полчаса: к этому времени у границы давно есть точка Binance или наш замер.
 const SAMPLES_KEEP_MS: i64 = 30 * MINUTE_MS;
-/// Точка Binance дальше этого от границы 15 минут — не точка границы.
+/// Сетка границ OI — свечи самого короткого окна.
+const GRID: Interval = Interval::FINEST;
+/// Точка Binance дальше этого от границы сетки — не точка границы.
 const POINT_SLACK_MS: i64 = MINUTE_MS;
 /// Точки OI старше — не нужны ни одной полосе.
 const POINTS_KEEP_MS: i64 = DAY_MS + 2 * Interval::H1.ms();
-/// Сколько прошедших границ разбирается за один замер (после сна или долгого обрыва).
+/// Сколько прошедших границ разбирается за один замер (после сна или долгого обрыва): 8 по
+/// 5 минут — дольше, чем живут замеры, так что ни одна граница с замером не пропадёт.
 const SETTLE_AT_MOST: i64 = 8;
 
 /// Откуда OI на границе.
@@ -42,11 +46,11 @@ pub struct OiPoint {
 /// Всё, что грузится при подключении одним заходом.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct History {
-    /// Свечи 15m и 1h.
-    pub klines: [Vec<Kline>; 2],
-    /// Свечи премии 15m и 1h: время открытия и close (доля).
-    pub premiums: [Vec<(i64, f64)>; 2],
-    /// Точки `openInterestHist` обоих периодов.
+    /// Свечи 5m, 15m и 1h — по `Interval::index`.
+    pub klines: [Vec<Kline>; Interval::COUNT],
+    /// Свечи премии тех же окон: время открытия и close (доля).
+    pub premiums: [Vec<(i64, f64)>; Interval::COUNT],
+    /// Точки `openInterestHist` всех трёх периодов.
     pub oi_points: Vec<(i64, f64)>,
     /// Прошедшие выплаты фандинга: время и ставка (доля).
     pub funding: Vec<(i64, f64)>,
@@ -66,12 +70,12 @@ struct Payout {
 
 #[derive(Clone, Debug, Default)]
 pub struct Market {
-    candles: [BTreeMap<i64, Kline>; 2],
-    premiums: [BTreeMap<i64, f64>; 2],
+    candles: [BTreeMap<i64, Kline>; Interval::COUNT],
+    premiums: [BTreeMap<i64, f64>; Interval::COUNT],
     oi_points: BTreeMap<i64, OiPoint>,
     /// Наши замеры OI: время Binance и значение, по возрастанию времени.
     samples: VecDeque<(i64, f64)>,
-    /// Последняя граница 15 минут, для которой уже решено, нужен ли ей наш замер.
+    /// Последняя граница сетки, для которой уже решено, нужен ли ей наш замер.
     settled_until: Option<i64>,
     premium_now: Option<f64>,
     /// Ставка (доля) и время следующей выплаты из потока mark price.
@@ -185,11 +189,11 @@ impl Market {
         self.premium_now = Some(premium);
     }
 
-    /// Точки `openInterestHist`: ложатся на свою границу 15 минут и заменяют наш замер там.
+    /// Точки `openInterestHist`: ложатся на свою границу сетки и заменяют наш замер там.
     pub fn apply_oi_points(&mut self, points: &[(i64, f64)]) {
-        let quarter = Interval::M15.ms();
+        let step = GRID.ms();
         for (time, value) in points {
-            let boundary = (time + quarter / 2).div_euclid(quarter) * quarter;
+            let boundary = (time + step / 2).div_euclid(step) * step;
             if (time - boundary).abs() <= POINT_SLACK_MS {
                 self.oi_points.insert(
                     boundary,
@@ -225,12 +229,12 @@ impl Market {
             self.samples.pop_front();
         }
 
-        let quarter = Interval::M15.ms();
-        let ready = Interval::M15.open_of(time_ms - SAMPLE_REACH_MS);
+        let step = GRID.ms();
+        let ready = GRID.open_of(time_ms - SAMPLE_REACH_MS);
         let from = self
             .settled_until
-            .map_or(ready, |settled| settled + quarter)
-            .max(ready - (SETTLE_AT_MOST - 1) * quarter);
+            .map_or(ready, |settled| settled + step)
+            .max(ready - (SETTLE_AT_MOST - 1) * step);
         let mut boundary = from;
         while boundary <= ready {
             if !self.oi_points.contains_key(&boundary)
@@ -244,7 +248,7 @@ impl Market {
                     },
                 );
             }
-            boundary += quarter;
+            boundary += step;
         }
         self.settled_until = Some(
             self.settled_until
@@ -376,9 +380,32 @@ mod tests {
         // Точка не точно на границе (Binance иногда пишет лишние миллисекунды) ложится на неё.
         market.apply_oi_points(&[(T - 2 * Q + 4, 100_000.0)]);
         assert_eq!(market.oi_at(T - 2 * Q), Some(100_000.0));
-        // Далеко от границы — не точка границы.
-        market.apply_oi_points(&[(T + 5 * MINUTE_MS, 1.0)]);
+        // Посередине между границами сетки 5 минут — не точка границы.
+        market.apply_oi_points(&[(T + 150_000, 1.0)]);
         assert_eq!(market.oi_at(T + 5 * MINUTE_MS), None);
+        assert_eq!(market.oi_at(T), Some(99_237.0));
+    }
+
+    #[test]
+    fn five_minute_boundaries_take_points_and_samples() {
+        let five = Interval::M5.ms();
+        let mut market = Market::default();
+        // Точки 5m у T и T + 5 мин; у T + 10 мин точки ещё нет — её закрепит наш замер.
+        market.apply_oi_points(&[(T, 99_000.0), (T + five, 99_050.0)]);
+        market.apply_oi_sample(T + 2 * five - 1_000, 99_120.0);
+        market.apply_oi_sample(T + 2 * five + 11_000, 99_130.0);
+        assert_eq!(market.oi_source(T + five), Some(OiSource::Binance));
+        assert_eq!(market.oi_source(T + 2 * five), Some(OiSource::Sample));
+        let now = T + 2 * five + 11_000;
+        let (change, end) = market
+            .oi_change(Interval::M5, T + five, false, now)
+            .expect("ΔOI закрытой 5m");
+        assert_eq!((change, end), (99_120.0 - 99_050.0, 99_120.0));
+        // Текущая 15m на тех же точках: начало — граница T, конец — свежий замер.
+        let (change, _) = market
+            .oi_change(Interval::M15, T, true, now)
+            .expect("ΔOI текущей 15m");
+        assert_eq!(change, 99_130.0 - 99_000.0);
     }
 
     #[test]
@@ -475,8 +502,8 @@ mod tests {
         assert!(!market.is_loaded());
         let klines: Vec<Kline> = (0..60).map(|index| kline(T + index * Q, 1.0)).collect();
         market.load_history(History {
-            klines: [klines, vec![kline(T, 2.0)]],
-            premiums: [vec![(T, 0.0004)], vec![(T, 0.0005)]],
+            klines: [vec![kline(T, 4.0)], klines, vec![kline(T, 2.0)]],
+            premiums: [vec![(T, 0.0003)], vec![(T, 0.0004)], vec![(T, 0.0005)]],
             oi_points: vec![(T, 99_000.0)],
             funding: vec![(T - HOUR_MS, 0.0)],
             oi_sample: (T + 1_000, 99_001.0),
@@ -490,6 +517,11 @@ mod tests {
             Some(2.0)
         );
         assert_eq!(market.premium(Interval::H1, T), Some(0.0005));
+        assert_eq!(market.premium(Interval::M5, T), Some(0.0003));
+        assert_eq!(
+            market.candle(Interval::M5, T).map(|kline| kline.close),
+            Some(4.0)
+        );
         assert_eq!(market.premium_now(), Some(0.00045));
         assert_eq!(market.oi_now(), Some((T + 1_000, 99_001.0)));
         assert_eq!(

@@ -1,5 +1,6 @@
-//! Объём COMEX по окнам 15m/1h: 5-минутные бары Yahoo, сложенные в окна, готовность окна
-//! и «норма» — медиана тех же окон за последние 5 торговых дней без пустых.
+//! Объём COMEX по окнам 5m/15m/1h: 5-минутные бары Yahoo — сами окна 5m, а для 15m и 1h они
+//! складываются; готовность окна и «норма» — медиана тех же окон за последние 5 торговых дней
+//! без пустых.
 //!
 //! Окно засчитывается, когда время последней цены Yahoo прошло его конец (как
 //! `comex_quarter_volume`). Если торги по расписанию кончились раньше конца окна (перерыв
@@ -16,8 +17,8 @@ use super::yahoo::Chart;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Comex {
     chart: Chart,
-    /// Норма окна 15m и 1h, контрактов; `None` — не по чему считать.
-    normals: [Option<f64>; 2],
+    /// Норма окна 5m, 15m и 1h (по `Interval::index`), контрактов; `None` — не по чему считать.
+    normals: [Option<f64>; Interval::COUNT],
 }
 
 /// Последняя минута торгов перед перерывом: бар, в котором она лежит, Yahoo всё равно отдаст,
@@ -31,7 +32,7 @@ impl Comex {
     pub fn new(chart: Chart, now_ms: i64) -> Self {
         let mut comex = Self {
             chart,
-            normals: [None, None],
+            normals: [None; Interval::COUNT],
         };
         comex.normals = Interval::ALL.map(|interval| comex.median_normal(interval, now_ms));
         comex
@@ -39,7 +40,7 @@ impl Comex {
 
     /// Данные с заданными нормами — для снимка из макета, где известны только сами нормы.
     #[cfg(test)]
-    pub fn with_normals(chart: Chart, normals: [Option<f64>; 2]) -> Self {
+    pub fn with_normals(chart: Chart, normals: [Option<f64>; Interval::COUNT]) -> Self {
         Self { chart, normals }
     }
 
@@ -149,6 +150,8 @@ mod tests {
             market_time_ms: utc(12, 10, 21, 0),
         };
         let comex = Comex::new(chart, utc(12, 10, 21, 5));
+        assert_eq!(comex.volume(utc(12, 10, 20, 0), Interval::M5), 640.0);
+        assert_eq!(comex.volume(utc(12, 10, 20, 5), Interval::M5), 100.0);
         assert_eq!(
             comex.volume(utc(12, 10, 20, 0), Interval::M15),
             640.0 + 200.0
@@ -173,7 +176,14 @@ mod tests {
         assert!(comex.is_complete(utc(12, 10, 20, 30), Interval::M15, now));
         assert!(!comex.is_complete(utc(12, 10, 20, 45), Interval::M15, now));
         assert!(!comex.is_complete(utc(12, 10, 20, 0), Interval::H1, now));
+        // Окно 5m 20:50 кончилось до последней цены, 20:55 — ещё нет.
+        assert!(comex.is_complete(utc(12, 10, 20, 50), Interval::M5, now));
+        assert!(!comex.is_complete(utc(12, 10, 20, 55), Interval::M5, now));
         // Текущей свече — последнее готовое окно, незаконченное отбрасывается.
+        assert_eq!(
+            comex.latest_complete(Interval::M5, now),
+            Some(utc(12, 10, 20, 50))
+        );
         assert_eq!(
             comex.latest_complete(Interval::M15, now),
             Some(utc(12, 10, 20, 30))
@@ -235,7 +245,8 @@ mod tests {
             market_time + 30 * MINUTE_MS,
         );
         // Последние 5 торговых дней — бары по 50, 60, 70, 80, 90; окон в каждом дне поровну,
-        // медиана — средний день: 70 · 3 за 15 минут и 70 · 12 за час.
+        // медиана — средний день: 70 за 5 минут, 70 · 3 за 15 минут и 70 · 12 за час.
+        assert_eq!(comex.normal(Interval::M5), Some(70.0));
         assert_eq!(comex.normal(Interval::M15), Some(210.0));
         assert_eq!(comex.normal(Interval::H1), Some(840.0));
     }
@@ -252,6 +263,7 @@ mod tests {
             },
             utc(12, 13, 12, 0),
         );
+        assert_eq!(comex.normal(Interval::M5), Some(100.0));
         assert_eq!(comex.normal(Interval::M15), Some(300.0));
         assert_eq!(comex.normal(Interval::H1), Some(1200.0));
         let empty = Comex::new(Chart::default(), 0);

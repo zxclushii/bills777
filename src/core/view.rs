@@ -20,8 +20,8 @@ pub const BAR_MAX: u8 = 14;
 /// Пороги вердикта и звёзд, проценты (ТЗ, раздел 4).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Thresholds {
-    /// «Цена стоит» для 15m и 1h: изменение по модулю меньше этого.
-    pub flat_price_pct: [f64; 2],
+    /// «Цена стоит» для 5m, 15m и 1h (по `Interval::index`): изменение по модулю меньше этого.
+    pub flat_price_pct: [f64; Interval::COUNT],
     /// «OI стоит»: ΔOI по модулю меньше этой доли от OI.
     pub flat_oi_pct: f64,
     pub chase_premium_long_pct: f64,
@@ -1287,12 +1287,14 @@ mod tests {
     /// `prem_now` и `fund_now` макета, %.
     const PREMIUM_NOW_PCT: f64 = 0.045;
     const FUNDING_NOW_PCT: f64 = 0.00129;
-    /// «Обычный» объём COMEX 10.12.2026 (ТЗ, раздел 3).
-    const NORMALS: [Option<f64>; 2] = [Some(1102.0), Some(4564.0)];
+    /// «Обычный» объём COMEX 10.12.2026 (ТЗ, раздел 3); для 5m макет его не знает.
+    const NORMALS: [Option<f64>; Interval::COUNT] = [None, Some(1102.0), Some(4564.0)];
     /// Момент снимка 15м — 23:07:30 местного, и 1ч — 22:50 местного (в макете 1ч кончается
     /// свечой 22:00).
     const NOW_15M: i64 = DAY + 21 * HOUR_MS + 7 * MINUTE_MS + 30_000;
     const NOW_1H: i64 = DAY + 20 * HOUR_MS + 50 * MINUTE_MS;
+    /// Бары 15м макета на сетке 5 минут: момент 23:02:30 местного, текущая свеча — 23:00.
+    const NOW_5M: i64 = DAY + 21 * HOUR_MS + 2 * MINUTE_MS + 30_000;
 
     /// Выплаты фандинга 10.12.2026 каждые 4 часа с 00:00 UTC, доли: по столбцу фандинга
     /// макета — ставка первой выплаты после начала свечи.
@@ -1606,6 +1608,45 @@ mod tests {
     }
 
     #[test]
+    fn five_minute_window() {
+        let case = Case {
+            market: mock_market(Interval::M5, &MOCK_15M, NOW_5M),
+            // Yahoo дошёл до 22:55 местного: окно 22:50 целое, 22:55 — нет.
+            comex: Some(mock_comex(
+                Interval::M5,
+                &MOCK_15M,
+                NOW_5M,
+                DAY + 20 * HOUR_MS + 55 * MINUTE_MS,
+            )),
+            yahoo_silent: false,
+            feed: FeedState::Online,
+            interval: Interval::M5,
+            now: NOW_5M,
+        };
+        let view = case.view(None);
+        assert_eq!(view.xau.caption, "XAU · 5м · 23:00");
+        // У каждой свечи ленты есть ΔOI: точки 5m легли на свои границы.
+        assert_eq!(view.band.slots.len(), 36);
+        assert!(view.band.slots.iter().all(Option::is_some));
+        assert_eq!(view.total, ["OI 99.2k", "−5.4k за 3 ч"]);
+        // Окно COMEX — одна 5-минутка Yahoo; нормы 5m в макете нет.
+        assert_eq!(view.comex, plate("COMEX · 22:50", "0.8k ×—", "…", false));
+
+        // +0.042 %: на 5м цена уже растёт (порог 0.04), на 15м ещё стоит (порог 0.05).
+        let at = slot_of(&MOCK_15M, "16:45");
+        let past = case.view(Some(at));
+        assert_eq!(past.xau.caption, "XAU · 5м · 20:55");
+        assert_eq!(
+            past.verdict,
+            verdict_plate("закрываются шорты", "", VerdictTone::Past)
+        );
+        assert_eq!(
+            Case::quarter().view(Some(at)).verdict,
+            verdict_plate("закрывают позиции", "", VerdictTone::Past)
+        );
+    }
+
+    #[test]
     fn hovering_the_current_or_an_empty_slot_shows_the_current_candle() {
         let case = Case::quarter();
         let live = case.view(None);
@@ -1637,7 +1678,7 @@ mod tests {
     fn a_past_candle_without_premium_says_no_data() {
         let mut history = mock_history(Interval::M15, &MOCK_15M, NOW_15M);
         let at = slot_of(&MOCK_15M, "17:30");
-        history.premiums[0].remove(at);
+        history.premiums[Interval::M15.index()].remove(at);
         let case = Case {
             market: load(history),
             ..Case::quarter()
@@ -1807,7 +1848,7 @@ mod tests {
                 bars: vec![(DAY + 20 * HOUR_MS + 45 * MINUTE_MS, 1981.0)],
                 market_time_ms: DAY + 21 * HOUR_MS,
             },
-            [None, None],
+            [None; Interval::COUNT],
         ));
         assert_eq!(
             unknown.view(None).comex,
@@ -1829,7 +1870,7 @@ mod tests {
         for index in 0..37 {
             let open_ms = start + index * Q;
             let close = 3700.0 + index as f64;
-            history.klines[0].push(Kline {
+            history.klines[Interval::M15.index()].push(Kline {
                 open_ms,
                 open: if index % 3 == 0 {
                     close - 5.0

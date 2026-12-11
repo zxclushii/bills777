@@ -4,9 +4,9 @@
 /// Хосты Binance — вместе с Yahoo единственные адреса, куда bills777 ходит в сеть.
 pub const REST_HOST: &str = "fapi.binance.com";
 pub const STREAM_HOST: &str = "fstream.binance.com";
-/// Один комбинированный поток: свечи 15m и 1h и mark price раз в секунду.
-pub const STREAM_PATH: &str =
-    "/market/stream?streams=xauusdt@kline_15m/xauusdt@kline_1h/xauusdt@markPrice@1s";
+/// Один комбинированный поток: свечи 5m, 15m и 1h и mark price раз в секунду.
+pub const STREAM_PATH: &str = "/market/stream?streams=xauusdt@kline_5m/xauusdt@kline_15m/\
+                               xauusdt@kline_1h/xauusdt@markPrice@1s";
 pub const SYMBOL: &str = "XAUUSDT";
 
 /// Паузы перед повторной попыткой, секунды: после каждой неудачи — следующая.
@@ -135,6 +135,7 @@ mod tests {
         assert_eq!(
             streams,
             [
+                "xauusdt@kline_5m",
                 "xauusdt@kline_15m",
                 "xauusdt@kline_1h",
                 "xauusdt@markPrice@1s"

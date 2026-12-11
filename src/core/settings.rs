@@ -18,6 +18,7 @@ pub struct Settings {
     pub y: i32,
     pub always_on_top: bool,
     pub hotkey: String,
+    pub flat_price_pct_5m: f64,
     pub flat_price_pct_15m: f64,
     pub flat_price_pct_1h: f64,
     pub flat_oi_pct: f64,
@@ -35,6 +36,9 @@ impl Default for Settings {
             y: 8,
             always_on_top: true,
             hotkey: "Ctrl+Alt+X".to_owned(),
+            // При 0.04 на 5m «стоят» те же 4 свечи из 10, что при 0.05 на 15m и 0.08 на 1h
+            // (XAUUSDT, последние 1000 свечей каждого окна на 11.12.2026).
+            flat_price_pct_5m: 0.04,
             flat_price_pct_15m: 0.05,
             flat_price_pct_1h: 0.08,
             flat_oi_pct: 0.05,
@@ -57,6 +61,7 @@ impl Settings {
 
     fn validate(&self) -> Result<()> {
         let non_negative = [
+            ("flat_price_pct_5m", self.flat_price_pct_5m),
             ("flat_price_pct_15m", self.flat_price_pct_15m),
             ("flat_price_pct_1h", self.flat_price_pct_1h),
             ("flat_oi_pct", self.flat_oi_pct),
@@ -97,7 +102,11 @@ impl Settings {
 
     pub fn thresholds(&self) -> Thresholds {
         Thresholds {
-            flat_price_pct: [self.flat_price_pct_15m, self.flat_price_pct_1h],
+            flat_price_pct: [
+                self.flat_price_pct_5m,
+                self.flat_price_pct_15m,
+                self.flat_price_pct_1h,
+            ],
             flat_oi_pct: self.flat_oi_pct,
             chase_premium_long_pct: self.chase_premium_long_pct,
             chase_premium_short_pct: self.chase_premium_short_pct,
@@ -213,6 +222,7 @@ mod tests {
   "y": 8,
   "always_on_top": true,
   "hotkey": "Ctrl+Alt+X",
+  "flat_price_pct_5m": 0.04,
   "flat_price_pct_15m": 0.05,
   "flat_price_pct_1h": 0.08,
   "flat_oi_pct": 0.05,
@@ -237,6 +247,15 @@ mod tests {
         assert_eq!(settings.x, -1200);
         assert_eq!(settings.y, 8);
         assert_eq!(settings.comex_big_ratio, 3.0);
+        // Файл, записанный до окна 5m: без его порога и с окном 15m.
+        let older = Settings::parse(
+            r#"{"window": "15m", "flat_price_pct_15m": 0.06, "flat_price_pct_1h": 0.08}"#,
+        )
+        .expect("файл до окна 5m");
+        assert_eq!(older.flat_price_pct_5m, 0.04);
+        assert_eq!(older.thresholds().flat_price_pct, [0.04, 0.06, 0.08]);
+        let five = Settings::parse(r#"{"window": "5m"}"#).expect("окно 5m");
+        assert_eq!(five.window, Interval::M5);
         assert_eq!(Settings::parse("{}").expect("пустой"), Settings::default());
     }
 
@@ -244,7 +263,8 @@ mod tests {
     fn broken_files_say_why() {
         let error = |text: &str| format!("{:#}", Settings::parse(text).expect_err(text));
         assert!(error("").contains("does not parse"));
-        assert!(error("{\"window\": \"5m\"}").contains("does not parse"));
+        assert!(error("{\"window\": \"30m\"}").contains("does not parse"));
+        assert!(error("{\"flat_price_pct_5m\": -0.01}").contains("flat_price_pct_5m"));
         assert!(error("{\"flat_oi_pct\": \"0.05\"}").contains("does not parse"));
         assert!(error("{\"x\": 1.5}").contains("does not parse"));
         assert!(error("{\"flat_oi_pcnt\": 0.05}").contains("flat_oi_pcnt"));
@@ -325,6 +345,7 @@ mod tests {
                 "y",
                 "always_on_top",
                 "hotkey",
+                "flat_price_pct_5m",
                 "flat_price_pct_15m",
                 "flat_price_pct_1h",
                 "flat_oi_pct",

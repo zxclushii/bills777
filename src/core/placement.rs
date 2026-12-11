@@ -47,7 +47,7 @@ pub struct Monitor {
     /// Без панели задач.
     pub work: Bounds,
     pub primary: bool,
-    /// Масштаб экрана: DPI / 96.
+    /// Пикселей в пункте полоски на этом мониторе (`layout::scale_for_dpi`).
     pub scale: f32,
 }
 

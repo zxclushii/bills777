@@ -133,7 +133,7 @@ pub fn run() -> Result<()> {
     TASKBAR_CREATED.set(unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) });
 
     // SAFETY: окно только что создано этим потоком.
-    let scale = scale_of(unsafe { GetDpiForWindow(window) });
+    let scale = layout::scale_for_dpi(unsafe { GetDpiForWindow(window) });
     let painter = Painter::for_window(window, scale)?;
     let (sender, events) = channel();
     let poster = Poster::new(sender, window);
@@ -912,7 +912,7 @@ impl App {
         let current = self.painter.scale();
         // Масштаб — монитора, на котором больше всего от полоски, поставленной в `position`.
         let scale_at = |position: (i32, i32)| {
-            dpi_at(strip_bounds(position, current)).map_or(current, scale_of)
+            dpi_at(strip_bounds(position, current)).map_or(current, layout::scale_for_dpi)
         };
         let saved = self.saved.filter(|position| {
             placement::is_visible(strip_bounds(*position, scale_at(*position)), &monitors)
@@ -974,7 +974,7 @@ impl App {
     /// точка, за которую взялись, остаётся под курсором.
     fn follow_scale(&mut self) {
         // SAFETY: окно принадлежит этому потоку.
-        let scale = scale_of(unsafe { GetDpiForWindow(self.window) });
+        let scale = layout::scale_for_dpi(unsafe { GetDpiForWindow(self.window) });
         let old = self.painter.scale();
         if scale == old {
             return;
@@ -1051,11 +1051,6 @@ impl App {
 
 // ---------- экран ----------
 
-/// Масштаб рисования из DPI: 96 — это 100 %.
-fn scale_of(dpi: u32) -> f32 {
-    if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 }
-}
-
 fn strip_bounds(position: (i32, i32), scale: f32) -> Bounds {
     let (width, height) = layout::size_px(scale);
     Bounds::new(
@@ -1094,8 +1089,10 @@ fn monitors() -> Vec<Monitor> {
         unsafe {
             if GetMonitorInfoW(monitor, &mut info).as_bool() {
                 let (mut dpi_x, mut dpi_y) = (0u32, 0u32);
-                let scale = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y)
-                    .map_or(1.0, |()| scale_of(dpi_x));
+                // DPI не узнали — 0: масштаб как у экрана 100 %.
+                let dpi = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y)
+                    .map_or(0, |()| dpi_x);
+                let scale = layout::scale_for_dpi(dpi);
                 let list = &mut *(data.0 as *mut Vec<Monitor>);
                 list.push(Monitor {
                     area: bounds(info.rcMonitor),

@@ -1,6 +1,6 @@
 //! The star: a glint of light, like a lens flare — a bright core, four long thin rays (the
 //! vertical ones a little longer) and four short soft diagonals. It marks what is open,
-//! selected, on and unseen, and it is the app icon.
+//! selected, on and unseen.
 //!
 //! The glint is computed as a picture at its exact pixel size: thin rays then stay crisp
 //! one-pixel lines with a soft edge instead of being smeared by scaling.
@@ -44,7 +44,7 @@ pub fn sprite(radius: f32, glow: bool) -> Glint {
 /// Coverage of a glint (0…1 per pixel, rows top to bottom) on a `width` × `height` pixel grid,
 /// pixel (0, 0) spanning 0…1: core at `centre`, vertical rays `radius` long; `glow` adds
 /// a faint halo around the core.
-pub fn glint(width: u32, height: u32, centre: (f32, f32), radius: f32, glow: bool) -> Vec<f32> {
+fn glint(width: u32, height: u32, centre: (f32, f32), radius: f32, glow: bool) -> Vec<f32> {
     let mut alpha = vec![0.0; (width * height) as usize];
     if radius <= 0.0 {
         return alpha;

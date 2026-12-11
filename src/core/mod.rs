@@ -15,6 +15,5 @@ pub mod nytime;
 pub mod placement;
 pub mod settings;
 pub mod star;
-pub mod tray_icon;
 pub mod view;
 pub mod yahoo;

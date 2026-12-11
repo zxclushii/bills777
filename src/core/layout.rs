@@ -1,5 +1,5 @@
-//! Раскладка полоски в пунктах при масштабе 100 % — по CSS макета `design/strip.html`: кромка 1
-//! и внутренний отступ 2, плашки и ряды через 2, верхний ряд 56, нижний 34, всего 686 × 98.
+//! Раскладка полоски в пунктах — по CSS макета `design/strip.html`: кромка 1 и внутренний
+//! отступ 2, плашки и ряды через 2, верхний ряд 56, нижний 34, всего 686 × 98.
 
 use super::geometry::Rect;
 use super::interval::Interval;
@@ -7,7 +7,18 @@ use super::interval::Interval;
 pub const WIDTH: f32 = 686.0;
 pub const HEIGHT: f32 = 98.0;
 
-/// Размер окна в пикселях при масштабе экрана `scale` (DPI / 96).
+/// Пикселей в пункте при масштабе экрана 100 %: полоска в 1.25 раза крупнее макета
+/// (11.12.2026 попросили «чуть больше»), то есть такая, какой прежняя была на экране со 125 %.
+pub const ZOOM: f32 = 1.25;
+
+/// Масштаб рисования — пикселей в пункте — на мониторе с этим DPI (96 — экран 100 %;
+/// 0 — DPI неизвестен, считаем как 100 %).
+pub fn scale_for_dpi(dpi: u32) -> f32 {
+    let dpi = if dpi == 0 { 96 } else { dpi };
+    dpi as f32 / 96.0 * ZOOM
+}
+
+/// Размер окна в пикселях при масштабе рисования `scale` (`scale_for_dpi`).
 pub fn size_px(scale: f32) -> (i32, i32) {
     (
         (WIDTH * scale).round() as i32,
@@ -21,9 +32,10 @@ pub const XAU: Rect = Rect::new(157.0, 3.0, 116.0, 56.0);
 pub const DELTA: Rect = Rect::new(275.0, 3.0, 132.0, 56.0);
 pub const PREMIUM: Rect = Rect::new(409.0, 3.0, 146.0, 56.0);
 pub const COMEX: Rect = Rect::new(557.0, 3.0, 126.0, 56.0);
-// Нижний ряд: y 61, высота 34. Переключатель — по ширине вкладок, итог — 120, лента — остальное.
-pub const TABS: Rect = Rect::new(3.0, 61.0, 78.0, 34.0);
-pub const BAND: Rect = Rect::new(83.0, 61.0, 478.0, 34.0);
+// Нижний ряд: y 61, высота 34. Переключатель — по ширине трёх вкладок (6 + 28.4 + 2 + 35.6 +
+// 2 + 28.4 + 6), итог — 120, лента — остальное.
+pub const TABS: Rect = Rect::new(3.0, 61.0, 108.4, 34.0);
+pub const BAND: Rect = Rect::new(113.4, 61.0, 447.6, 34.0);
 pub const TOTAL: Rect = Rect::new(563.0, 61.0, 120.0, 34.0);
 
 /// Текстовые роли полоски: шрифт, кегль и высота строки (ТЗ, раздел 10).
@@ -118,9 +130,9 @@ pub fn tab(interval: Interval) -> Rect {
 }
 
 /// Область баров: лента без отступов 6 слева и справа.
-pub const BARS: Rect = Rect::new(89.0, 61.0, 466.0, 34.0);
+pub const BARS: Rect = Rect::new(119.4, 61.0, 435.6, 34.0);
 /// Нулевая линия посередине высоты, поверх подсветки слотов.
-pub const ZERO_LINE: Rect = Rect::new(89.0, 78.0, 466.0, 1.0);
+pub const ZERO_LINE: Rect = Rect::new(119.4, 78.0, 435.6, 1.0);
 /// Самый широкий бар.
 const BAR_MAX_WIDTH: f32 = 9.0;
 
@@ -194,33 +206,53 @@ pub fn snap(rect: Rect, scale: f32) -> Rect {
 mod tests {
     use super::*;
 
+    fn close(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-3
+    }
+
     #[test]
     fn plates_are_two_apart_and_fill_the_strip() {
         let top = [VERDICT, XAU, DELTA, PREMIUM, COMEX];
         let bottom = [TABS, BAND, TOTAL];
         for row in [&top[..], &bottom[..]] {
             assert_eq!(row[0].x, 3.0);
-            assert_eq!(row[row.len() - 1].right(), WIDTH - 3.0);
+            assert!(close(row[row.len() - 1].right(), WIDTH - 3.0));
             for pair in row.windows(2) {
-                assert_eq!(pair[1].x - pair[0].right(), 2.0);
+                assert!(close(pair[1].x - pair[0].right(), 2.0), "{pair:?}");
                 assert_eq!(pair[0].y, pair[1].y);
             }
         }
         assert_eq!(VERDICT.bottom() + 2.0, TABS.y);
         assert_eq!(TABS.bottom() + 3.0, HEIGHT);
+        // Лента баров — лента без отступов 6, нулевая линия — по её ширине.
+        assert!(close(BARS.x, BAND.x + 6.0) && close(BARS.right(), BAND.right() - 6.0));
+        assert_eq!((ZERO_LINE.x, ZERO_LINE.w), (BARS.x, BARS.w));
         assert_eq!(size_px(1.0), (686, 98));
         assert_eq!(size_px(1.5), (1029, 147));
     }
 
     #[test]
+    fn the_strip_is_a_quarter_larger_than_the_mockup() {
+        assert_eq!(scale_for_dpi(96), 1.25);
+        assert_eq!(scale_for_dpi(0), 1.25, "DPI неизвестен — как 100 %");
+        assert_eq!(scale_for_dpi(144), 1.875);
+        // 857.5 × 122.5 округляется вверх.
+        assert_eq!(size_px(scale_for_dpi(96)), (858, 123));
+        assert_eq!(size_px(scale_for_dpi(144)), (1286, 184));
+        assert_eq!(size_px(scale_for_dpi(192)), (1715, 245));
+    }
+
+    #[test]
     fn tabs_match_the_mockup() {
-        // «15м»: 3 знака по 7.2 и 14 отступов; «1ч»: 2 знака. Плашка: 6 + 35.6 + 2 + 28.4 + 6.
+        // «5м» и «1ч»: 2 знака по 7.2 и 14 отступов; «15м»: 3 знака.
+        // Плашка: 6 + 28.4 + 2 + 35.6 + 2 + 28.4 + 6.
+        let five = tab(Interval::M5);
         let quarter = tab(Interval::M15);
         let hour = tab(Interval::H1);
-        assert!((quarter.w - 35.6).abs() < 1e-4 && (hour.w - 28.4).abs() < 1e-4);
-        assert_eq!((quarter.x, quarter.y, quarter.h), (9.0, 68.0, 20.0));
-        assert!((hour.x - 46.6).abs() < 1e-4);
-        assert!((hour.right() + 6.0 - TABS.right()).abs() < 1e-4);
+        assert!(close(five.w, 28.4) && close(quarter.w, 35.6) && close(hour.w, 28.4));
+        assert_eq!((five.x, five.y, five.h), (9.0, 68.0, 20.0));
+        assert!(close(quarter.x, 39.4) && close(hour.x, 77.0));
+        assert!(close(hour.right() + 6.0, TABS.right()));
     }
 
     #[test]
@@ -231,30 +263,33 @@ mod tests {
 
     #[test]
     fn bars_sit_off_the_zero_line() {
-        // 36 слотов по 12.94: бар 60 % — 7.77; 24 слота по 19.42 — упирается в 9.
+        // 36 слотов по 12.1: бар 60 % — 7.26; 24 слота по 18.15 — упирается в 9.
         let up = bar(0, 36, 14.0, true, false);
-        assert!((up.w - 466.0 / 36.0 * 0.6).abs() < 1e-4);
+        assert!(close(up.w, 435.6 / 36.0 * 0.6));
         assert_eq!((up.y, up.bottom()), (64.0, 78.0));
         let down = bar(23, 24, 3.0, false, false);
         assert_eq!(down.w, 9.0);
         assert_eq!((down.y, down.h), (79.0, 3.0));
-        assert!((down.x + down.w / 2.0 - (BARS.right() - 466.0 / 48.0)).abs() < 1e-3);
+        assert!(close(down.x + down.w / 2.0, BARS.right() - 435.6 / 48.0));
         let hollow = bar(5, 36, 1.0, true, true);
         assert_eq!((hollow.y, hollow.h), (76.0, 2.0));
     }
 
     #[test]
     fn zones() {
-        assert_eq!(hit(10.0, 70.0, 36), Zone::Tab(Interval::M15));
-        assert_eq!(hit(50.0, 80.0, 36), Zone::Tab(Interval::H1));
+        assert_eq!(hit(10.0, 70.0, 36), Zone::Tab(Interval::M5));
+        assert_eq!(hit(50.0, 80.0, 36), Zone::Tab(Interval::M15));
+        assert_eq!(hit(90.0, 80.0, 36), Zone::Tab(Interval::H1));
         // Между вкладками и по краям плашки переключателя — таскать.
-        assert_eq!(hit(45.0, 80.0, 36), Zone::Drag);
+        assert_eq!(hit(38.4, 80.0, 36), Zone::Drag);
+        assert_eq!(hit(76.0, 80.0, 36), Zone::Drag);
         assert_eq!(hit(5.0, 80.0, 36), Zone::Drag);
-        assert_eq!(hit(89.0, 61.0, 36), Zone::Slot(0));
+        assert_eq!(hit(108.0, 80.0, 36), Zone::Drag);
+        assert_eq!(hit(119.4, 61.0, 36), Zone::Slot(0));
         assert_eq!(hit(554.9, 94.9, 36), Zone::Slot(35));
         assert_eq!(hit(554.9, 94.9, 24), Zone::Slot(23));
         // Отступы ленты и верхний ряд — таскать.
-        assert_eq!(hit(86.0, 80.0, 36), Zone::Drag);
+        assert_eq!(hit(116.0, 80.0, 36), Zone::Drag);
         assert_eq!(hit(300.0, 30.0, 36), Zone::Drag);
         assert_eq!(hit(300.0, 80.0, 0), Zone::Drag);
     }

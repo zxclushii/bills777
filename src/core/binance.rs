@@ -395,6 +395,17 @@ mod tests {
             parse_stream(bare).expect("свеча"),
             Some(StreamEvent::Kline(Interval::H1, _))
         ));
+        let five = r#"{"stream":"xauusdt@kline_5m","data":{"e":"kline","E":1,"s":"XAUUSDT","k":{"t":1796936700000,"i":"5m","o":"3696.0","c":"3695.1","v":"80.5","V":"30.25","x":false}}}"#;
+        assert!(matches!(
+            parse_stream(five).expect("свеча 5m"),
+            Some(StreamEvent::Kline(
+                Interval::M5,
+                Kline {
+                    open_ms: 1_796_936_700_000,
+                    ..
+                }
+            ))
+        ));
     }
 
     #[test]
@@ -435,7 +446,7 @@ mod tests {
         );
         assert!(broken.contains("kline without its fields"), "{broken}");
         assert!(
-            parse_stream(r#"{"e":"kline","s":"XAUUSDT","k":{"t":1,"i":"5m","o":"1","c":"1","v":"1","V":"1"}}"#)
+            parse_stream(r#"{"e":"kline","s":"XAUUSDT","k":{"t":1,"i":"30m","o":"1","c":"1","v":"1","V":"1"}}"#)
                 .is_err()
         );
         assert!(parse_stream(r#"{"e":"markPriceUpdate","s":"XAUUSDT","r":"abc","T":1}"#).is_err());

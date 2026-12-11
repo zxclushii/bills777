@@ -291,10 +291,14 @@ fn run_job(client: &Client, job: Job) -> Result<Reply, Failure> {
             ),
             parse_premium_klines,
         )?),
+        // Точки самого короткого периода: на его сетке лежат границы всех окон.
         Job::OiPoints => Reply::OiPoints(fetch(
             client,
             "openInterestHist",
-            &format!("/futures/data/openInterestHist?symbol={SYMBOL}&period=15m&limit=3"),
+            &format!(
+                "/futures/data/openInterestHist?symbol={SYMBOL}&period={}&limit=3",
+                Interval::FINEST.binance()
+            ),
             parse_open_interest_history,
         )?),
         Job::Funding => Reply::Funding(fetch(
@@ -349,7 +353,7 @@ fn premium_now(client: &Client) -> Result<f64, Failure> {
         })
 }
 
-/// Всё, что нужно полоске после подключения (ТЗ, раздел 6): свечи, премии и точки OI обоих
+/// Всё, что нужно полоске после подключения (ТЗ, раздел 6): свечи, премии и точки OI всех трёх
 /// окон, выплаты фандинга за сутки с запасом, текущий OI и живая премия.
 fn history(client: &Client) -> Result<History, Failure> {
     let hours = fetch(
@@ -457,7 +461,7 @@ struct Live {
 /// Последнее из потока: свечи окон и mark price (ставка, время выплаты).
 #[derive(Clone, Copy, Default, PartialEq)]
 struct Batch {
-    klines: [Option<Kline>; 2],
+    klines: [Option<Kline>; Interval::COUNT],
     mark: Option<(f64, i64)>,
 }
 
@@ -492,12 +496,12 @@ struct Polls {
     oi: Option<Instant>,
     premium: Option<Instant>,
     /// Когда спросить свечи премии окна (после закрытия свечи).
-    premium_klines: [Vec<Instant>; 2],
+    premium_klines: [Vec<Instant>; Interval::COUNT],
     oi_point: Option<Chase>,
     funding: Option<Chase>,
     /// Последнее начало свечи окна из истории или потока: по его смене видно закрытие свечи —
     /// по часам биржи, а не компьютера.
-    last_open: [Option<i64>; 2],
+    last_open: [Option<i64>; Interval::COUNT],
     /// Время следующей выплаты по потоку: сдвинулось вперёд — выплата состоялась.
     next_funding: Option<i64>,
 }
@@ -710,13 +714,14 @@ impl Controller {
         }
     }
 
-    /// Свеча окна закрылась на бирже — началась `open_ms`: её премия и OI на границе.
+    /// Свеча окна закрылась на бирже — началась `open_ms`: её премия и OI на границе. Граница
+    /// любого окна — граница самого короткого, так что точку OI ловим по нему одному.
     fn candle_closed(&mut self, interval: Interval, open_ms: i64, now: Instant) {
         self.polls.premium_klines[interval.index()] = PREMIUM_KLINES_AFTER
             .iter()
             .map(|after| now + *after)
             .collect();
-        if interval == Interval::M15 {
+        if interval == Interval::FINEST {
             self.polls.oi_point = Some(Chase::new(open_ms, now, OI_POINT_FIRST));
         }
     }
