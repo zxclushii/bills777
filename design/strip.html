@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bills777 — макет полоски</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono&display=swap">
+<style>
+:root {
+  --plate-0: #0a0a0a;
+  --plate-1: #141414;
+  --plate-2: #1f1f1f;
+  --plate-3: #292929;
+  --white: #e8e6e1;
+  --text: #b7b6b2;
+  --grey: #84837f;
+  --bar-fall: #6b6a66;
+  --keyline: #363636;
+  --mono: 'IBM Plex Mono', Consolas, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: #1c1c1b; font-family: Arial, Helvetica, sans-serif; }
+main { padding: 28px 32px 32px; display: flex; flex-direction: column; gap: 22px; width: max-content; }
+.label { margin: 0 0 8px; font-size: 12px; color: var(--grey); }
+
+/* На Windows 11 углы и кромку рисует система (малый радиус), здесь — их подобие. */
+.strip { display: inline-flex; flex-direction: column; gap: 2px; padding: 2px; background: var(--plate-0); border: 1px solid var(--keyline); border-radius: 4px; user-select: none; }
+.row { display: flex; gap: 2px; }
+.plate { background: var(--plate-1); padding: 5px 8px; display: flex; flex-direction: column; gap: 1px; }
+/* Ширины постоянные, под самое длинное значение: полоска не должна дёргаться от данных. */
+.top > .plate { flex: none; }
+.top > :nth-child(2) { width: 116px; }
+.top > :nth-child(3) { width: 132px; }
+.top > :nth-child(4) { width: 146px; }
+.top > :nth-child(5) { width: 126px; }
+.cap { font-size: 11px; line-height: 13px; color: var(--grey); white-space: nowrap; }
+.num { font-family: var(--mono); font-size: 13px; line-height: 17px; color: var(--white); white-space: nowrap; }
+.num.wait { color: var(--grey); }
+.sub { font-family: var(--mono); font-size: 11px; line-height: 13px; color: var(--text); white-space: nowrap; }
+.word { font-size: 12px; line-height: 14px; color: var(--grey); white-space: nowrap; display: flex; align-items: center; gap: 4px; }
+.word.on { color: var(--white); }
+.dim { opacity: .4; }
+
+.verdict { width: 152px; padding: 0 12px; justify-content: center; background: var(--white); color: var(--plate-0); font-size: 13px; line-height: 16px; white-space: nowrap; transition: background .2s; }
+.verdict.past { background: var(--grey); }
+.verdict.none { background: var(--plate-3); color: var(--text); }
+.verdict .why { font-size: 11px; line-height: 13px; color: var(--grey); }
+
+.tabs { flex-direction: row; align-items: center; gap: 2px; padding: 0 6px; }
+.tab { font-family: var(--mono); font-size: 12px; line-height: 16px; color: var(--grey); padding: 2px 7px; cursor: pointer; }
+.tab.on { color: var(--white); background: var(--plate-3); }
+.band { flex: 1; padding: 0 6px; position: relative; }
+/* Нулевая линия поверх подсветки слота: бары начинаются на пиксель выше и ниже неё, так что она их не режет. */
+.band::before { content: ''; position: absolute; left: 6px; right: 6px; top: 17px; height: 1px; background: var(--plate-3); z-index: 1; pointer-events: none; }
+.bars { display: flex; height: 34px; position: relative; cursor: crosshair; }
+.slot { flex: 1; position: relative; }
+.slot.now { background: var(--plate-2); }
+.slot.at { background: var(--plate-3); }
+.bar { position: absolute; left: 50%; transform: translateX(-50%); width: 60%; max-width: 9px; }
+.bar.up { bottom: 17px; }
+.bar.down { top: 18px; }
+.bar.rise { background: var(--white); }
+.bar.fall { background: var(--bar-fall); }
+.bar.flat { border: 1px solid var(--grey); }
+.total { flex: none; width: 120px; justify-content: center; padding: 2px 8px; }
+.total .sub + .sub { color: var(--grey); }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="glint" viewBox="0 0 16 16">
+      <circle cx="8" cy="8" r="3.6" fill="#e8e6e1" opacity=".14"/>
+      <path d="M8 .5v15M2 8h12" stroke="#e8e6e1" stroke-width="1" opacity=".8"/>
+      <path d="M5.5 5.5l5 5M10.5 5.5l-5 5" stroke="#e8e6e1" stroke-width=".8" opacity=".35"/>
+      <circle cx="8" cy="8" r="1.5" fill="#fff"/>
+    </symbol>
+  </defs>
+</svg>
+<main>
+  <section><p class="label">живая · 15м — наведи на бары истории, переключи 15м / 1ч</p><div data-strip="live"></div></section>
+  <section><p class="label">живая · 1ч</p><div data-strip="hour"></div></section>
+  <section><p class="label">история · курсор на баре 17:30 — вердикт на серой плашке</p><div data-strip="past"></div></section>
+  <section><p class="label">запуск · история ещё грузится</p><div data-strip="loading"></div></section>
+  <section><p class="label">нет связи с Binance · последние данные приглушены</p><div data-strip="offline"></div></section>
+  <section><p class="label">выходные · COMEX закрыт, перп Binance торгуется</p><div data-strip="closed"></div></section>
+</main>
+<script>
+// Сегодняшние бары XAUUSDT из снимка xau_snapshot.py (10.12.2026), время местное.
+// Бар: [время, закрытие, изменение цены %, ΔOI, дельта, премия %, фандинг %, объём COMEX, OI].
+const DATA = {"q":[["14:15",3790.5,0.291,166,1331,0.025,0.0,1156,104851],["14:30",3784.2,-0.167,85,-1085,0.041,0.0,1160,104936],["14:45",3780.6,-0.094,-194,143,0.055,0.0,1094,104742],["15:00",3790.2,0.255,-354,1251,0.041,0.0,1932,104388],["15:15",3805.4,0.401,-53,1980,0.057,0.0,2967,104335],["15:30",3788.1,-0.45,-608,-1857,0.044,0.0,12733,103727],["15:45",3787.4,-0.018,-462,1281,0.045,0.0,4292,103265],["16:00",3775.9,-0.305,-345,308,0.062,0.0,4490,102919],["16:15",3789.9,0.371,-458,-213,0.036,0.0,3272,102461],["16:30",3768.8,-0.554,-753,-62,0.064,0.0,6770,101708],["16:45",3770.4,0.042,-774,-303,0.025,0.0,3690,100934],["17:00",3760.2,-0.271,-1093,850,0.034,0.0,6759,99841],["17:15",3753.1,-0.187,-65,454,0.052,0.0,3471,99775],["17:30",3751.8,-0.035,581,-3497,0.033,0.0,7501,100356],["17:45",3739.7,-0.323,-366,-294,0.027,0.0,3442,99990],["18:00",3755.1,0.412,680,-752,0.027,0.0,2926,100670],["18:15",3742.3,-0.341,-118,1619,0.061,0.0,2890,100552],["18:30",3741.8,-0.012,331,500,0.052,0.0,4831,100883],["18:45",3740.2,-0.044,-64,-774,0.051,0.0,2720,100819],["19:00",3733.7,-0.173,-134,209,0.037,0.0,2110,100685],["19:15",3721.4,-0.329,-35,-1801,0.068,0.0,4434,100651],["19:30",3737.2,0.425,-413,55,0.053,0.0,3421,100238],["19:45",3727.0,-0.272,-70,-654,0.054,0.0,1617,100168],["20:00",3728.7,0.043,-320,82,0.055,0.0,1953,99847],["20:15",3728.1,-0.017,-133,116,0.057,0.0,2019,99714],["20:30",3726.6,-0.04,-355,-877,0.052,0.0,1606,99359],["20:45",3718.1,-0.228,133,-1078,0.045,0.0,1316,99492],["21:00",3713.9,-0.112,-439,-133,0.047,0.0,2690,99053],["21:15",3711.5,-0.064,117,-318,0.048,0.0,881,99170],["21:30",3703.9,-0.205,546,-1264,0.061,0.0,2127,99716],["21:45",3704.1,0.006,-382,-363,0.059,0.0,1214,99335],["22:00",3708.1,0.109,613,672,0.052,0.0013,872,99948],["22:15",3702.4,-0.154,269,-343,0.066,0.0013,615,100216],["22:30",3703.5,0.029,233,52,0.066,0.0013,836,100449],["22:45",3697.4,-0.163,-663,195,0.023,0.0013,1981,99786],["23:00",3695.1,-0.063,-549,-673,0.047,0.0013,null,99237]],"h":[["23:00",3835.5,-0.468,-480,-3402,0.031,0.0003,10172,103267],["00:00",3832.7,-0.073,-248,-587,-0.056,0.0003,null,103019],["01:00",3826.8,-0.154,2671,-661,0.055,0.0003,4197,105689],["02:00",3819.3,-0.198,1429,1725,0.057,0.0011,3541,107118],["03:00",3764.9,-1.425,-217,2567,0.077,0.0011,11449,106901],["04:00",3786.0,0.561,-1832,3121,0.032,0.0011,5954,105069],["05:00",3782.5,-0.094,799,-390,0.044,0.0011,3141,105868],["06:00",3799.9,0.458,-1053,990,0.026,0.0,3188,104815],["07:00",3784.5,-0.404,-1873,-3204,0.043,0.0,2667,102942],["08:00",3788.1,0.096,-158,1778,0.046,0.0,3032,102784],["09:00",3770.0,-0.479,576,-601,0.041,0.0,3418,103360],["10:00",3774.7,0.123,1462,33,0.043,0.0,5815,104822],["11:00",3765.1,-0.254,372,-837,0.032,0.0,3685,105194],["12:00",3782.6,0.465,-378,343,0.05,0.0,3115,104816],["13:00",3785.1,0.067,-141,-624,0.062,0.0,3400,104675],["14:00",3780.6,-0.12,67,344,0.055,0.0,4058,104742],["15:00",3787.4,0.179,-1477,2655,0.045,0.0,21924,103265],["16:00",3770.4,-0.45,-2331,-270,0.025,0.0,18222,100934],["17:00",3739.7,-0.813,-944,-2487,0.027,0.0,21173,99990],["18:00",3740.2,0.013,830,593,0.051,0.0,13367,100819],["19:00",3727.0,-0.351,-652,-2192,0.054,0.0,11582,100168],["20:00",3718.1,-0.241,-676,-1756,0.045,0.0,6894,99492],["21:00",3704.1,-0.375,-157,-2078,0.059,0.0,6912,99335],["22:00",3697.4,-0.18,451,575,0.023,0.0013,4304,99786]],"prem_now":0.045,"fund_now":0.00129,"price_now":3694.72};
+
+// Пороги — те же, что в ТЗ, раздел 4.
+const FLAT_PRICE_PCT = { q: 0.05, h: 0.08 };
+const FLAT_OI_SHARE = 0.0005;
+// «Обычный» объём COMEX — медиана окон за 5 торговых дней из того же снимка (ТЗ, раздел 3).
+const COMEX_NORMAL = { q: 1102, h: 4564 };
+const COMEX_BIG = 3;
+const CHASE = { premLong: 0.10, premShort: -0.05, fund: 0.01 };
+const WINDOW = { q: '15м', h: '1ч' };
+const SPAN = { q: 'за 9 ч', h: 'за сутки' };
+const STAR = '<svg width="12" height="12" aria-hidden="true"><use href="#glint"/></svg>';
+
+const signed = (v, digits) => (v < 0 ? '−' : '+') + Math.abs(v).toFixed(digits);
+const thousands = (v) => (Math.abs(v) < 50 ? '≈0' : signed(v / 1000, 1) + 'k');
+const price = (v) => {
+  const [int, frac] = v.toFixed(1).split('.');
+  return int.replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + '.' + frac;
+};
+const arrow = (dp, mode) => (Math.abs(dp) < FLAT_PRICE_PCT[mode] ? '→' : dp > 0 ? '↑' : '↓');
+
+function verdict(bar, mode) {
+  const [, , dp, dOi, delta, , , , oi] = bar;
+  if (Math.abs(dOi) < oi * FLAT_OI_SHARE) return { text: 'OI стоит', byDelta: false };
+  if (Math.abs(dp) < FLAT_PRICE_PCT[mode]) {
+    if (dOi > 0) return { text: delta < 0 ? 'шорты в лимитки' : 'лонги в лимитки', byDelta: true };
+    return { text: 'закрывают позиции', byDelta: false };
+  }
+  if (dp > 0) return { text: dOi > 0 ? 'новые лонги' : 'закрываются шорты', byDelta: false };
+  return { text: dOi > 0 ? 'новые шорты' : 'выходят лонги', byDelta: false };
+}
+
+function template(mode) {
+  const tab = (m, name) => `<span class="tab${mode === m ? ' on' : ''}" data-mode="${m}">${name}</span>`;
+  return `
+  <div class="strip">
+    <div class="row top">
+      <div class="plate verdict" data-r="verdict"><span data-r="v"></span><span class="why" data-r="why"></span></div>
+      <div class="plate"><span class="cap" data-r="xc"></span><span class="num" data-r="xn"></span><span class="sub" data-r="xs"></span></div>
+      <div class="plate"><span class="cap">дельта</span><span class="num" data-r="dn"></span><span class="word" data-r="dw"></span></div>
+      <div class="plate"><span class="cap">премия · фандинг</span><span class="num" data-r="pn"></span><span class="word" data-r="pw"></span></div>
+      <div class="plate"><span class="cap" data-r="cc"></span><span class="num" data-r="cn"></span><span class="word" data-r="cw"></span></div>
+    </div>
+    <div class="row">
+      <div class="plate tabs">${tab('q', '15м')}${tab('h', '1ч')}</div>
+      <div class="plate band"><div class="bars" data-r="bars"></div></div>
+      <div class="plate total"><span class="sub" data-r="t1"></span><span class="sub" data-r="t2"></span></div>
+    </div>
+  </div>`;
+}
+
+function mount(host, { mode = 'q', state = 'live', at = null, interactive = false } = {}) {
+  host.innerHTML = template(mode);
+  const el = (role) => host.querySelector(`[data-r="${role}"]`);
+  const bars = DATA[mode];
+  const last = bars.length - 1;
+  let slots = [];
+
+  const word = (node, text, on) => {
+    node.innerHTML = (on ? STAR : '') + text;
+    node.classList.toggle('on', on);
+  };
+
+  function drawBand() {
+    if (state === 'loading') {
+      el('t1').textContent = 'OI —';
+      el('t2').textContent = 'история…';
+      return;
+    }
+    const peak = Math.max(...bars.map((bar) => Math.abs(bar[3])));
+    el('bars').innerHTML = bars.map(([, , dp, dOi], i) => {
+      const height = Math.max(1, Math.round((Math.abs(dOi) / peak) * 14));
+      const tone = Math.abs(dp) < FLAT_PRICE_PCT[mode] ? 'flat' : dp > 0 ? 'rise' : 'fall';
+      return `<div class="slot${i === last ? ' now' : ''}" data-i="${i}"><div class="bar ${dOi >= 0 ? 'up' : 'down'} ${tone}" style="height:${height}px"></div></div>`;
+    }).join('');
+    slots = [...el('bars').children];
+    el('t1').textContent = `OI ${(bars[last][8] / 1000).toFixed(1)}k`;
+    el('t2').textContent = `${thousands(bars.reduce((sum, bar) => sum + bar[3], 0))} ${SPAN[mode]}`;
+  }
+
+  function showLoading() {
+    el('verdict').classList.add('none');
+    el('v').textContent = 'загрузка…';
+    el('xc').textContent = `XAU · ${WINDOW[mode]}`;
+    el('cc').textContent = 'COMEX';
+    for (const role of ['xn', 'dn', 'pn', 'cn']) {
+      el(role).textContent = '—';
+      el(role).classList.add('wait');
+    }
+    el('xs').textContent = 'OI —';
+    for (const role of ['dw', 'pw', 'cw']) el(role).textContent = '…';
+  }
+
+  function show(i) {
+    const past = i !== last;
+    const bar = bars[i];
+    const [time, close, dp, dOi, delta, prem, fund] = bar;
+    const v = verdict(bar, mode);
+    const offline = state === 'offline';
+
+    el('verdict').classList.toggle('past', past && !offline);
+    el('verdict').classList.toggle('none', offline);
+    el('v').textContent = offline ? 'нет связи' : v.text;
+    el('why').textContent = offline ? 'повтор через 10 с' : '';
+
+    el('xc').textContent = `XAU · ${WINDOW[mode]} · ${time}`;
+    el('xn').textContent = `${price(close)} ${arrow(dp, mode)}`;
+    el('xs').textContent = `OI ${thousands(dOi)}${Math.abs(dOi) < 50 ? '' : dOi > 0 ? ' ↑' : ' ↓'}`;
+
+    el('dn').textContent = thousands(delta);
+    word(el('dw'), delta < 0 ? 'бьют продавцы' : 'бьют покупатели', v.byDelta);
+
+    // Для текущей свечи премия и фандинг живые, для прошлой — какими были на её закрытии.
+    const p = past ? prem : DATA.prem_now;
+    const f = past ? fund : DATA.fund_now;
+    if (p == null) {
+      el('pn').textContent = '—';
+      word(el('pw'), 'нет данных', false);
+    } else {
+      el('pn').textContent = `${signed(p, 2)}% · ${f.toFixed(3)}%`;
+      if (p >= CHASE.premLong || f >= CHASE.fund) word(el('pw'), 'гонятся за лонгом', true);
+      else if (p <= CHASE.premShort || f <= -CHASE.fund) word(el('pw'), 'гонятся за шортом', true);
+      else word(el('pw'), 'никто не гонится', arrow(dp, mode) === '↑');
+    }
+
+    if (state === 'closed') {
+      el('cc').textContent = 'COMEX';
+      el('cn').textContent = '—';
+      word(el('cw'), 'рынок закрыт', false);
+    } else {
+      // У текущей свечи объёма COMEX ещё нет (Yahoo отстаёт на ~10 минут): берём последнее целое окно.
+      let j = i;
+      if (!past) while (j > 0 && bars[j][7] == null) j -= 1;
+      const volume = bars[j][7];
+      el('cc').textContent = `COMEX · ${bars[j][0]}`;
+      if (volume == null) {
+        el('cn').textContent = '—';
+        word(el('cw'), 'COMEX стоял', false);
+      } else {
+        const ratio = volume / COMEX_NORMAL[mode];
+        el('cn').textContent = `${(volume / 1000).toFixed(1)}k ×${ratio.toFixed(1)}`;
+        word(el('cw'), ratio >= COMEX_BIG ? 'крупные в деле' : 'только Binance', ratio >= COMEX_BIG);
+      }
+    }
+
+    slots.forEach((slot, k) => slot.classList.toggle('at', past && k === i));
+  }
+
+  drawBand();
+  if (state === 'loading') {
+    showLoading();
+  } else {
+    show(at ?? last);
+  }
+  if (state === 'offline') {
+    host.querySelectorAll('.top > .plate:not(.verdict), .band, .total').forEach((plate) => plate.classList.add('dim'));
+  }
+  if (interactive) {
+    el('bars').addEventListener('pointermove', (event) => {
+      const slot = event.target.closest('.slot');
+      if (slot) show(Number(slot.dataset.i));
+    });
+    el('bars').addEventListener('pointerleave', () => show(last));
+    host.querySelectorAll('.tab').forEach((tab) => {
+      tab.addEventListener('click', () => mount(host, { mode: tab.dataset.mode, interactive }));
+    });
+  }
+}
+
+const strip = (name) => document.querySelector(`[data-strip="${name}"]`);
+mount(strip('live'), { mode: 'q', interactive: true });
+mount(strip('hour'), { mode: 'h' });
+mount(strip('past'), { mode: 'q', state: 'history', at: DATA.q.findIndex((bar) => bar[0] === '17:30') });
+mount(strip('loading'), { mode: 'q', state: 'loading' });
+mount(strip('offline'), { mode: 'q', state: 'offline' });
+mount(strip('closed'), { mode: 'q', state: 'closed' });
+</script>
+</body>
+</html>
